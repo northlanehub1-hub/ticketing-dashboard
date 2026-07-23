@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Founder Cloud Dashboard — Exhibition Ticketing v2</title>
+<style>
+  :root { --navy:#102a43; --blue:#2563eb; --green:#1e8e3e; --red:#c0392b; --slate:#486581; }
+  * { box-sizing:border-box; } body { margin:0; font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif; background:#f4f6f8; color:#1f2933; }
+  header { background:var(--navy); color:#fff; padding:14px 18px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header input { padding:8px; border-radius:6px; border:none; font-size:13px; }
+  header button { padding:8px 14px; border:none; border-radius:6px; background:var(--blue); color:#fff; font-weight:600; cursor:pointer; }
+  .wrap { padding:18px; max-width:1100px; margin:0 auto; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; }
+  .card { background:#fff; border:1px solid #d9e2ec; border-radius:10px; padding:14px; }
+  .card .n { font-size:28px; font-weight:800; color:var(--navy); }
+  .card .l { font-size:13px; color:#627d98; }
+  .card.warn .n { color:var(--red); }
+  h2 { color:var(--navy); font-size:15px; margin:22px 0 8px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #d9e2ec; border-radius:8px; overflow:hidden; }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid #eef2f6; font-size:14px; }
+  th { background:#243b53; color:#fff; }
+  .muted { color:#829ab1; font-size:12px; }
+  #err { color:var(--red); font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Founder Cloud Dashboard</h1>
+  <input id="url" placeholder="Supabase URL" size="24" />
+  <input id="key" placeholder="Supabase anon key" type="password" size="16" />
+  <input id="event" placeholder="Event ID" size="10" />
+  <span id="authed" style="display:none">
+    <select id="day" title="Filter by day"><option value="">All dates</option></select>
+    <button id="load">Load</button>
+    <label class="muted"><input type="checkbox" id="auto" /> auto 30s</label>
+    <button id="signout" style="background:#486581">Sign out</button>
+  </span>
+</header>
+
+<!-- Founder authentication (Supabase Auth). Data loads ONLY for a logged-in
+     founder; the public anon key alone can no longer read anything sensitive. -->
+<div class="wrap" id="loginbox">
+  <div class="card" style="max-width:360px">
+    <h2 style="margin-top:0">Founder sign in</h2>
+    <p class="muted">Enter your Supabase URL + anon key + Event ID above, then sign in.</p>
+    <label>Email<br><input id="li_email" type="email" style="width:100%;padding:8px" /></label><br><br>
+    <label>Password<br><input id="li_pass" type="password" style="width:100%;padding:8px" /></label><br><br>
+    <button id="signin">Sign in</button>
+    <p id="login_err" style="color:#c0392b;font-weight:600"></p>
+  </div>
+</div>
+
+<div class="wrap" id="dash" style="display:none">
+  <p id="err"></p>
+  <p class="muted" id="updated"></p>
+  <div class="cards" id="kpis"></div>
+
+  <h2>Counter-wise sales</h2>
+  <table id="counters"><thead><tr><th>Counter</th><th>Tickets</th><th>Revenue</th></tr></thead><tbody></tbody></table>
+
+  <h2>Payment breakdown</h2>
+  <table id="payments"><thead><tr><th>Method</th><th>Tickets</th><th>Amount</th></tr></thead><tbody></tbody></table>
+
+  <h2>All transactions <span class="muted" id="txn_count"></span></h2>
+  <table id="txns"><thead><tr><th>Time</th><th>Ticket No</th><th>Counter</th><th>Phone</th><th>Qty</th><th>Amount</th><th>Payment</th><th>Status</th></tr></thead><tbody></tbody></table>
+
+  <h2>Online bookings <span class="muted" id="online_count"></span></h2>
+  <table id="online"><thead><tr><th>Ticket</th><th>Buyer</th><th>Phone</th><th>Persons</th><th>Amount</th><th>Time</th></tr></thead><tbody></tbody></table>
+
+  <h2>Shift handover reports <span class="muted">(cash / card / UPI verification)</span>
+    &nbsp; <label class="muted" style="font-size:13px;font-weight:normal"><input type="checkbox" id="shift_mismatch" /> mismatches only</label></h2>
+  <table id="shifts"><thead><tr><th>Ref</th><th>Shift end</th><th>Counter</th><th>Staff</th><th>Cash (sys)</th><th>Card (sys)</th><th>UPI (sys)</th><th>Counted (C / Cd / U)</th><th>Result</th><th>Verified</th></tr></thead><tbody></tbody></table>
+
+  <h2>Gate-wise entries</h2>
+  <table id="gates"><thead><tr><th>Gate</th><th>Admitted (VALID)</th><th>Blocked</th></tr></thead><tbody></tbody></table>
+
+  <h2>Staff-wise scans</h2>
+  <table id="staffrep"><thead><tr><th>Staff</th><th>Gate</th><th>Total scanned</th><th>Admitted (VALID)</th><th>Rejected</th></tr></thead><tbody></tbody></table>
+
+  <h2>Device-wise scan report</h2>
+  <table id="devscan"><thead><tr><th>Device</th><th>Gate</th><th>Total</th><th>Valid</th><th>Duplicate</th><th>Invalid</th><th>Offline</th></tr></thead><tbody></tbody></table>
+
+  <h2>Offline sync report (per device)</h2>
+  <table id="syncrep"><thead><tr><th>Device</th><th>Role</th><th>Gate</th><th>Pending</th><th>Failed</th><th>Conflicts</th><th>Last sync</th></tr></thead><tbody></tbody></table>
+
+  <h2>Active scanner devices (last 15 min)</h2>
+  <table id="devices"><thead><tr><th>Device</th><th>Gate</th><th>Last seen</th></tr></thead><tbody></tbody></table>
+
+  <h2>Duplicate scan attempts</h2>
+  <table id="dups"><thead><tr><th>Ticket</th><th>Device</th><th>Gate</th><th>Time</th></tr></thead><tbody></tbody></table>
+
+  <h2>Invalid scans</h2>
+  <table id="invalids"><thead><tr><th>Ticket</th><th>Result</th><th>Device</th><th>Gate</th><th>Time</th></tr></thead><tbody></tbody></table>
+</div>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { esc, money, pageAll } from "./dashboard_util.js";
+
+const $ = (id) => document.getElementById(id);
+for (const k of ["url","key","event"]) { const v = localStorage.getItem("dash_"+k); if (v) $(k).value = v; }
+
+let DATA = { tickets:[], scans:[], sync:[], shift:[] };
+const INVALID_SET = ["INVALID","ALREADY_USED","CANCELLED","WRONG_DATE","WRONG_EVENT"];
+let supa = null, authedHeaders = null;
+
+function cfg() {
+  return { base:$("url").value.trim().replace(/\/$/,""), key:$("key").value.trim(), ev:$("event").value.trim() };
+}
+
+// Founder sign-in via Supabase Auth. Reads use the user's JWT, so the hardened
+// `authenticated`-only RLS policies apply. The public anon key alone reads nothing.
+async function signIn() {
+  const c = cfg();
+  if (!c.base || !c.key) { $("login_err").textContent = "Enter Supabase URL and anon key first."; return; }
+  try {
+    supa = createClient(c.base, c.key);
+    const { data, error } = await supa.auth.signInWithPassword({
+      email: $("li_email").value.trim(), password: $("li_pass").value });
+    if (error) { $("login_err").textContent = error.message; return; }
+    authedHeaders = { apikey: c.key, Authorization: "Bearer " + data.session.access_token };
+    for (const k of ["url","key","event"]) localStorage.setItem("dash_"+k, $(k).value.trim());
+    $("loginbox").style.display = "none"; $("dash").style.display = ""; $("authed").style.display = "";
+    await load();
+  } catch (e) { $("login_err").textContent = "Sign-in failed: " + e.message; }
+}
+async function signOut() { try { if (supa) await supa.auth.signOut(); } catch (e) {} location.reload(); }
+
+async function load() {
+  if (!authedHeaders) return;                       // must be signed in
+  const c = cfg();
+  const rest = c.base + "/rest/v1";
+  const evf = c.ev ? ("&event_id=eq." + encodeURIComponent(c.ev)) : "";
+  $("err").textContent = "";
+  try {
+    // buyer_email is intentionally NOT fetched (minimise PII in the browser).
+    const baseSel = "tk,ticket_no,quantity,status,counter,machine_id,payment_method,total_amount,sold_at,business_date,reprints";
+    try {
+      DATA.tickets = await pageAll(rest, `tickets?select=${baseSel},source,buyer_name,buyer_phone${evf}&order=sold_at.desc`, authedHeaders);
+    } catch (e) {
+      DATA.tickets = await pageAll(rest, `tickets?select=${baseSel}${evf}&order=sold_at.desc`, authedHeaders);
+    }
+    DATA.scans = await pageAll(rest, `scans?select=tk,ticket_no,result,gate,device_id,staff,scanned_at,offline${evf}&order=scanned_at.desc`, authedHeaders);
+    try { DATA.sync = await pageAll(rest, `sync_status?select=device_id,role,gate,pending,failed,conflicts,last_sync&order=updated_at.desc`, authedHeaders); } catch (e) { DATA.sync = []; }
+    try { DATA.shift = await pageAll(rest, `shift_reports?select=ref_code,business_date,counter,staff_name,shift_end,tickets_sold,cash,card,qr,total,actual_cash,actual_card,actual_qr,difference,received${evf}&order=shift_end.desc`, authedHeaders); } catch (e) { DATA.shift = []; }
+    populateDays();
+    render();
+  } catch (e) {
+    $("err").textContent = "Could not load: " + e.message + " — sign in as a founder (RLS requires authentication).";
+  }
+}
+
+function populateDays() {
+  const days = [...new Set(DATA.tickets.map(t=>t.business_date).filter(Boolean))].sort().reverse();
+  const sel = $("day"), cur = sel.value, today = new Date().toISOString().slice(0,10);
+  sel.innerHTML = `<option value="">All dates</option>` + days.map(d=>`<option value="${esc(d)}">${esc(d)}</option>`).join("");
+  if (cur==="" || days.includes(cur)) sel.value = cur;
+  else if (days.includes(today)) sel.value = today;
+}
+
+function render() {
+  const day = $("day").value;
+  const tickets = day ? DATA.tickets.filter(t=>t.business_date===day) : DATA.tickets;
+  const scans = day ? DATA.scans.filter(s=>(s.scanned_at||"").slice(0,10)===day) : DATA.scans;
+  const sync = DATA.sync;
+
+  const valid = tickets.filter(t=>t.status!=="VOID");
+  const sold = valid.length;
+  const revenue = valid.reduce((s,t)=>s+(+t.total_amount||0),0);
+  const voids = tickets.filter(t=>t.status==="VOID").length;
+  const reprints = tickets.reduce((s,t)=>s+(+t.reprints||0),0);
+
+  const admits = scans.filter(s=>s.result==="VALID");
+  const entered = admits.length;
+  const persons = admits.reduce((sum,s)=>{ const t=DATA.tickets.find(x=>x.tk===s.tk); return sum+(t?(+t.quantity||1):1); },0);
+  const dups = scans.filter(s=>s.result==="DUPLICATE").length;
+  const invalid = scans.filter(s=>INVALID_SET.includes(s.result)).length;
+
+  const synced = tickets.length;
+  const isOnline = (t)=> t.source==="online" || t.counter==="ONLINE";
+  const onlineT = valid.filter(isOnline);
+  const onlineRev = onlineT.reduce((s,t)=>s+(+t.total_amount||0),0);
+  $("kpis").innerHTML = [
+    ["Tickets sold", sold], ["Revenue", "₹"+money(revenue)],
+    ["Online tickets", onlineT.length], ["Online revenue", "₹"+money(onlineRev)],
+    ["Visitors entered", persons], ["Admits (scans)", entered],
+    ["Voids", voids], ["Reprints", reprints],
+    ["Duplicate attempts", dups, dups>0], ["Invalid scans", invalid, invalid>0],
+    ["Synced tickets", synced],
+  ].map(([l,n,warn])=>`<div class="card ${warn?"warn":""}"><div class="n">${esc(n)}</div><div class="l">${esc(l)}</div></div>`).join("");
+
+  // KPIs above aggregate the FULL paginated set (correct beyond 100k). The row
+  // tables below cap DISPLAY at CAP for browser performance; true counts are shown.
+  const CAP = 1000;
+
+  // Online bookings (tickets sold online, with buyer)
+  const onlineRows = [...onlineT].sort((a,b)=>String(b.sold_at||"").localeCompare(String(a.sold_at||"")));
+  $("online_count").textContent = "(" + onlineRows.length + (onlineRows.length>CAP?`, showing ${CAP}`:"") + ")";
+  $("online").querySelector("tbody").innerHTML = onlineRows.slice(0,CAP).map(t=>
+    `<tr><td>${esc(t.ticket_no)}</td><td>${esc(t.buyer_name||"-")}</td><td>${esc(t.buyer_phone||"-")}</td>`+
+    `<td>${esc(t.quantity)}</td><td>₹${money(t.total_amount)}</td>`+
+    `<td>${t.sold_at?esc(new Date(t.sold_at.replace(" ","T")).toLocaleString()):"-"}</td></tr>`).join("") || emptyRow(6);
+
+  // Counter-wise
+  const byC = {};
+  for (const t of valid){ (byC[t.counter]=byC[t.counter]||{n:0,rev:0}); byC[t.counter].n++; byC[t.counter].rev+=(+t.total_amount||0); }
+  $("counters").querySelector("tbody").innerHTML = Object.entries(byC)
+    .map(([c,v])=>`<tr><td>${esc(c||"-")}</td><td>${v.n}</td><td>₹${money(v.rev)}</td></tr>`).join("") || emptyRow(3);
+
+  // Payment breakdown
+  const byPay = {};
+  for (const t of valid){ const m=t.payment_method||"-"; const r=byPay[m]=byPay[m]||{n:0,rev:0}; r.n++; r.rev+=(+t.total_amount||0); }
+  $("payments").querySelector("tbody").innerHTML = Object.entries(byPay)
+    .map(([m,v])=>`<tr><td>${esc(m)}</td><td>${v.n}</td><td>₹${money(v.rev)}</td></tr>`).join("") || emptyRow(3);
+
+  // All transactions (most recent first, display capped for the browser)
+  const txns = [...tickets].sort((a,b)=>String(b.sold_at||"").localeCompare(String(a.sold_at||"")));
+  $("txn_count").textContent = "(" + txns.length + (txns.length>CAP?`, showing ${CAP}`:"") + ")";
+  $("txns").querySelector("tbody").innerHTML = txns.slice(0,CAP)
+    .map(t=>`<tr><td>${t.sold_at?esc(new Date(t.sold_at).toLocaleString()):"-"}</td><td>${esc(t.ticket_no)}</td><td>${esc(t.counter||"-")}</td><td>${esc(t.buyer_phone||"-")}</td><td>${esc(t.quantity)}</td><td>₹${money(t.total_amount)}</td><td>${esc(t.payment_method||"-")}</td><td>${esc(t.status)}</td></tr>`).join("") || emptyRow(8);
+
+  // Shift handover reports (cash / card / UPI verification)
+  const shiftBad = (s)=>{
+    if (s.actual_cash==null||s.actual_cash==="") return false;
+    return [["c",s.actual_cash,s.cash],["d",s.actual_card,s.card],["u",s.actual_qr,s.qr]]
+      .some(([_,g,sy])=> g!=null && Math.abs((+g)-(+sy||0))>=0.01);
+  };
+  let shifts = day ? (DATA.shift||[]).filter(s=>s.business_date===day) : (DATA.shift||[]);
+  if ($("shift_mismatch") && $("shift_mismatch").checked) shifts = shifts.filter(shiftBad);
+  $("shifts").querySelector("tbody").innerHTML = shifts.map(s=>{
+    const verified = !(s.actual_cash==null||s.actual_cash==="");
+    const counted = verified
+      ? `₹${money(s.actual_cash)} / ₹${money(s.actual_card)} / ₹${money(s.actual_qr)}` : "";
+    // Compare each verified method to the system figure.
+    const parts = [];
+    if (verified) {
+      [["Cash",s.actual_cash,s.cash],["Card",s.actual_card,s.card],["UPI",s.actual_qr,s.qr]].forEach(([n,g,sy])=>{
+        if (g==null) return; const d=(+g)-(+sy||0);
+        if (Math.abs(d)>=0.01) parts.push(`${n} ${d>0?"+":""}₹${money(d)}`);
+      });
+    }
+    const bad = parts.length>0;
+    const result = !verified ? "" : (bad ? ("MISMATCH: "+parts.join("  ")) : "OK");
+    const rstyle = bad ? ' style="color:#c0392b;font-weight:700"' : (verified?' style="color:#1e8e3e;font-weight:700"':'');
+    return `<tr><td>${esc(s.ref_code||"-")}</td><td>${s.shift_end?esc(new Date(s.shift_end.replace(" ","T")).toLocaleString()):"-"}</td>`+
+      `<td>${esc(s.counter||"-")}</td><td>${esc(s.staff_name||"-")}</td>`+
+      `<td>₹${money(s.cash)}</td><td>₹${money(s.card)}</td><td>₹${money(s.qr)}</td>`+
+      `<td>${esc(counted)}</td><td${rstyle}>${esc(result)}</td><td>${s.received?"YES":"no"}</td></tr>`;
+  }).join("") || emptyRow(10);
+
+  // Gate-wise
+  const byG = {};
+  for (const s of scans){ const g=s.gate||"-"; byG[g]=byG[g]||{ok:0,bad:0}; if(s.result==="VALID") byG[g].ok++; else byG[g].bad++; }
+  $("gates").querySelector("tbody").innerHTML = Object.entries(byG)
+    .map(([g,v])=>`<tr><td>${esc(g)}</td><td>${v.ok}</td><td>${v.bad}</td></tr>`).join("") || emptyRow(3);
+
+  // Staff-wise scans
+  const byS = {};
+  for (const s of scans){ const k=s.staff||"-"; const r=byS[k]=byS[k]||{gate:s.gate,total:0,ok:0,bad:0}; r.gate=s.gate||r.gate; r.total++; if(s.result==="VALID") r.ok++; else r.bad++; }
+  $("staffrep").querySelector("tbody").innerHTML = Object.entries(byS)
+    .sort((a,b)=>b[1].ok-a[1].ok)
+    .map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v.gate||"-")}</td><td>${v.total}</td><td>${v.ok}</td><td>${v.bad}</td></tr>`).join("") || emptyRow(5);
+
+  // Device-wise scan report
+  const byD = {};
+  for (const s of scans){
+    const d = byD[s.device_id] = byD[s.device_id] || { gate:s.gate, total:0, valid:0, dup:0, invalid:0, offline:0 };
+    d.gate = s.gate || d.gate; d.total++;
+    if (s.result==="VALID") d.valid++;
+    else if (s.result==="DUPLICATE") d.dup++;
+    else if (INVALID_SET.includes(s.result)) d.invalid++;
+    if (s.offline) d.offline++;
+  }
+  $("devscan").querySelector("tbody").innerHTML = Object.entries(byD)
+    .map(([d,v])=>`<tr><td>${esc(d)}</td><td>${esc(v.gate||"-")}</td><td>${v.total}</td><td>${v.valid}</td><td>${v.dup}</td><td>${v.invalid}</td><td>${v.offline}</td></tr>`).join("") || emptyRow(7);
+
+  // Offline sync report
+  $("syncrep").querySelector("tbody").innerHTML = sync
+    .map(s=>`<tr><td>${esc(s.device_id)}</td><td>${esc(s.role||"-")}</td><td>${esc(s.gate||"-")}</td><td>${s.pending||0}</td><td>${s.failed||0}</td><td>${s.conflicts||0}</td><td>${s.last_sync?esc(new Date(s.last_sync).toLocaleString()):"never"}</td></tr>`).join("") || emptyRow(7);
+
+  // Active devices (last 15 min)
+  const cutoff = Date.now()-15*60*1000, dev = {};
+  for (const s of scans){ const t=Date.parse(s.scanned_at); if(t>=cutoff){ const d=dev[s.device_id]||{gate:s.gate,last:0}; if(t>d.last){d.last=t; d.gate=s.gate;} dev[s.device_id]=d; } }
+  $("devices").querySelector("tbody").innerHTML = Object.entries(dev)
+    .map(([d,v])=>`<tr><td>${esc(d)}</td><td>${esc(v.gate||"-")}</td><td>${esc(new Date(v.last).toLocaleTimeString())}</td></tr>`).join("") || emptyRow(3);
+
+  // Duplicate attempts
+  $("dups").querySelector("tbody").innerHTML = scans.filter(s=>s.result==="DUPLICATE")
+    .map(s=>`<tr><td>${esc(s.ticket_no||s.tk)}</td><td>${esc(s.device_id)}</td><td>${esc(s.gate||"-")}</td><td>${esc(new Date(s.scanned_at).toLocaleString())}</td></tr>`).join("") || emptyRow(4);
+
+  // Invalid scans
+  $("invalids").querySelector("tbody").innerHTML = scans.filter(s=>INVALID_SET.includes(s.result))
+    .map(s=>`<tr><td>${esc(s.ticket_no||s.tk)}</td><td>${esc(s.result)}</td><td>${esc(s.device_id)}</td><td>${esc(s.gate||"-")}</td><td>${esc(new Date(s.scanned_at).toLocaleString())}</td></tr>`).join("") || emptyRow(5);
+
+  const pend = sync.reduce((a,s)=>a+(+s.pending||0),0);
+  const lastSync = sync.map(s=>s.last_sync).filter(Boolean).sort().pop();
+  $("updated").textContent = "Updated " + new Date().toLocaleString() +
+    (day ? ("  ·  day " + day) : "  ·  all dates") +
+    "  ·  cloud pending " + pend + "  ·  last device sync " + (lastSync? new Date(lastSync).toLocaleString():"never");
+}
+function emptyRow(n){ return `<tr><td colspan="${n}" class="muted">No data yet.</td></tr>`; }
+
+$("signin").onclick = signIn;
+$("signout").onclick = signOut;
+$("li_pass").addEventListener("keydown", (e)=>{ if(e.key==="Enter") signIn(); });
+$("load").onclick = load;
+$("day").onchange = render;      // change the day without re-fetching
+$("shift_mismatch").onchange = render;   // toggle mismatches-only
+let timer=null;
+$("auto").onchange = (e)=>{ clearInterval(timer); if(e.target.checked) timer=setInterval(load,30000); };
+</script>
+</body>
+</html>

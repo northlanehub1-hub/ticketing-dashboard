@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Manage Staff &amp; Devices — Exhibition Ticketing</title>
+<style>
+  :root{--navy:#102a43;--blue:#2563eb;--green:#1e8e3e;--red:#c0392b;}
+  *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#f4f6f8;color:#1f2933;}
+  header{background:var(--navy);color:#fff;padding:14px 18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+  header h1{font-size:17px;margin:0;flex:1}
+  header input{padding:8px;border-radius:6px;border:none;font-size:13px}
+  header button{padding:8px 12px;border:none;border-radius:6px;background:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+  .wrap{padding:18px;max-width:960px;margin:0 auto}
+  .card{background:#fff;border:1px solid #d9e2ec;border-radius:10px;padding:16px;margin-bottom:18px}
+  h2{color:var(--navy);font-size:16px;margin:0 0 10px}
+  table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #eef2f6;font-size:14px}
+  th{background:#243b53;color:#fff}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:12px}
+  .row label{font-size:12px;color:#486581;display:flex;flex-direction:column;gap:4px}
+  .row input,.row select{padding:8px;border:1px solid #d9e2ec;border-radius:8px}
+  .btn{padding:9px 14px;border:none;border-radius:8px;background:var(--blue);color:#fff;font-weight:700;cursor:pointer}
+  .btn.sec{background:#486581}.btn.danger{background:var(--red)}
+  .muted{color:#829ab1;font-size:12px}.err{color:var(--red);font-weight:600}
+  .tokenbox{background:#eaf1ff;border:1px solid #b6d0ff;border-radius:8px;padding:10px;margin-top:8px;font-family:monospace;word-break:break-all}
+  .pill{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700}
+  .pill.on{background:#e6f4ea;color:var(--green)}.pill.off{background:#fde8e8;color:var(--red)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Manage Staff &amp; Devices</h1>
+  <input id="url" placeholder="Supabase URL" size="22" />
+  <input id="key" placeholder="Supabase anon key" type="password" size="16" />
+  <span id="authed" style="display:none"><a href="index.html" style="color:#cfe0ff;font-size:13px;margin-right:8px">Reports →</a><button id="signout" style="background:#486581">Sign out</button></span>
+</header>
+
+<div class="wrap" id="loginbox">
+  <div class="card" style="max-width:360px">
+    <h2>Founder sign in</h2>
+    <p class="muted">Enter your Supabase URL + anon key above, then sign in.</p>
+    <label>Email<br><input id="li_email" type="email" style="width:100%;padding:8px"></label><br><br>
+    <label>Password<br><input id="li_pass" type="password" style="width:100%;padding:8px"></label><br><br>
+    <button class="btn" id="signin">Sign in</button>
+    <p id="login_err" class="err"></p>
+  </div>
+</div>
+
+<div class="wrap" id="app" style="display:none">
+  <p id="err" class="err"></p>
+
+  <div class="card">
+    <h2>Staff accounts</h2>
+    <p class="muted">Staff log into the Sell &amp; Gate apps with these. The PIN is hashed in your
+      browser — the plaintext never leaves this page. Devices verify it offline.</p>
+    <table id="staff_tbl"><thead><tr><th>Username</th><th>Name</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row">
+      <label>Username<input id="st_user" autocapitalize="none"></label>
+      <label>Display name<input id="st_name"></label>
+      <label>PIN / password<input id="st_pin" type="password"></label>
+      <button class="btn" id="st_add">Add / update staff</button>
+    </div>
+    <p id="st_msg" class="muted"></p>
+  </div>
+
+  <div class="card">
+    <h2>Devices</h2>
+    <p class="muted">Each counter/gate device needs a unique ID + a token. Provisioning shows the
+      token ONCE — paste it into that device's setup. Revoke stops a device's cloud sync.</p>
+    <table id="dev_tbl"><thead><tr><th>Device ID</th><th>Role</th><th>Label</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row">
+      <label>Device ID<input id="dv_id" placeholder="SELL-abc123 / GATE-1"></label>
+      <label>Role<select id="dv_role"><option value="counter">counter (sell)</option><option value="gate">gate (scan)</option></select></label>
+      <label>Label<input id="dv_label" placeholder="POS-03"></label>
+      <button class="btn" id="dv_add">Provision device</button>
+    </div>
+    <div id="dv_token" class="tokenbox" style="display:none"></div>
+    <p id="dv_msg" class="muted"></p>
+  </div>
+</div>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { esc } from "./dashboard_util.js";
+import { hashPin } from "./staff_hash.js";
+const $ = (id) => document.getElementById(id);
+for (const k of ["url","key"]) { const v = localStorage.getItem("mng_"+k); if (v) $(k).value = v; }
+let supa = null, jwt = null, base = "", apiKey = "";
+
+function cfg(){ return { url:$("url").value.trim().replace(/\/$/,""), key:$("key").value.trim() }; }
+async function admin(action, extra){
+  // Supabase's gateway requires the publishable key as `apikey` to route the call;
+  // our function then authorises the founder via the Authorization JWT itself.
+  const r = await fetch(`${base}/admin`, { method:"POST",
+    headers:{ "Content-Type":"application/json", apikey: apiKey, Authorization:"Bearer "+jwt },
+    body: JSON.stringify({ action, ...(extra||{}) }) });
+  const j = await r.json().catch(()=>({}));
+  if (!r.ok || j.error) throw new Error(j.error || ("HTTP "+r.status));
+  return j;
+}
+
+async function signIn(){
+  const c = cfg();
+  if (!c.url || !c.key){ $("login_err").textContent = "Enter Supabase URL and anon key."; return; }
+  try {
+    supa = createClient(c.url, c.key);
+    const { data, error } = await supa.auth.signInWithPassword({ email:$("li_email").value.trim(), password:$("li_pass").value });
+    if (error){ $("login_err").textContent = error.message; return; }
+    jwt = data.session.access_token; base = c.url + "/functions/v1"; apiKey = c.key;
+    for (const k of ["url","key"]) localStorage.setItem("mng_"+k, $(k).value.trim());
+    $("loginbox").style.display="none"; $("app").style.display=""; $("authed").style.display="";
+    await Promise.all([loadStaff(), loadDevices()]);
+  } catch(e){ $("login_err").textContent = "Sign-in failed: "+e.message; }
+}
+async function signOut(){ try{ if(supa) await supa.auth.signOut(); }catch(e){} location.reload(); }
+
+async function loadStaff(){
+  try {
+    const { staff } = await admin("list_staff");
+    $("staff_tbl").querySelector("tbody").innerHTML = (staff||[]).map((s)=>`
+      <tr><td>${esc(s.username)}</td><td>${esc(s.display_name||"")}</td>
+      <td><span class="pill ${s.active!==false?"on":"off"}">${s.active!==false?"active":"disabled"}</span></td>
+      <td><button class="btn sec" data-toggle="${esc(s.username)}" data-to="${s.active!==false?"0":"1"}">${s.active!==false?"Disable":"Enable"}</button></td></tr>`).join("")
+      || `<tr><td colspan="4" class="muted">No staff yet.</td></tr>`;
+  } catch(e){ $("err").textContent = "Staff: "+e.message; }
+}
+async function loadDevices(){
+  try {
+    const { devices } = await admin("list_devices");
+    $("dev_tbl").querySelector("tbody").innerHTML = (devices||[]).map((d)=>`
+      <tr><td>${esc(d.device_id)}</td><td>${esc(d.role)}</td><td>${esc(d.label||"")}</td>
+      <td><span class="pill ${d.active!==false?"on":"off"}">${d.active!==false?"active":"revoked"}</span></td>
+      <td class="muted">${d.last_seen?esc(new Date(d.last_seen).toLocaleString()):"—"}</td>
+      <td>${d.active!==false?`<button class="btn danger" data-revoke="${esc(d.device_id)}">Revoke</button>`:""}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="muted">No devices yet.</td></tr>`;
+  } catch(e){ $("err").textContent = "Devices: "+e.message; }
+}
+
+$("signin").onclick = signIn;
+$("li_pass").addEventListener("keydown", (e)=>{ if(e.key==="Enter") signIn(); });
+$("signout").onclick = signOut;
+$("st_add").onclick = async () => {
+  const username = $("st_user").value.trim(), display_name = $("st_name").value.trim(), pin = $("st_pin").value;
+  if (!username || !pin){ $("st_msg").textContent = "Username and PIN required."; return; }
+  $("st_msg").textContent = "Saving…";
+  try { const h = await hashPin(pin); await admin("upsert_staff", { username, display_name, ...h });
+    $("st_user").value=$("st_name").value=$("st_pin").value=""; $("st_msg").textContent="Saved. It syncs to devices on their next pull.";
+    await loadStaff();
+  } catch(e){ $("st_msg").textContent = "Error: "+e.message; }
+};
+$("dv_add").onclick = async () => {
+  const device_id = $("dv_id").value.trim(), role = $("dv_role").value, label = $("dv_label").value.trim();
+  if (!device_id){ $("dv_msg").textContent = "Device ID required."; return; }
+  $("dv_msg").textContent = "Provisioning…";
+  try { const r = await admin("provision_device", { device_id, role, label });
+    $("dv_token").style.display=""; $("dv_token").textContent = `TOKEN for ${device_id} (copy now, shown once): ${r.token}`;
+    $("dv_id").value=$("dv_label").value=""; $("dv_msg").textContent="Provisioned. Paste the token into that device's setup.";
+    await loadDevices();
+  } catch(e){ $("dv_msg").textContent = "Error: "+e.message; }
+};
+document.addEventListener("click", async (e) => {
+  const t = e.target;
+  if (t.dataset && t.dataset.toggle){ try{ await admin("set_staff_active", { username:t.dataset.toggle, active:t.dataset.to==="1" }); await loadStaff(); }catch(err){ $("err").textContent=err.message; } }
+  if (t.dataset && t.dataset.revoke){ if(confirm("Revoke "+t.dataset.revoke+"? Its cloud sync stops.")){ try{ await admin("revoke_device", { device_id:t.dataset.revoke }); await loadDevices(); }catch(err){ $("err").textContent=err.message; } } }
+});
+</script>
+</body>
+</html>
